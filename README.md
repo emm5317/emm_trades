@@ -11,6 +11,7 @@ options at expiry is answered ([Spike B](spikes/b_options/README.md)); the margi
 - [Build plan](docs/PLAN.md): scope, architecture, roadmap, risks
 - [Decision records](docs/adr/)
 - [Golden scenarios](scenarios/README.md)
+- [Next session handoff](docs/NEXT_SESSION.md)
 
 ## Quickstart
 
