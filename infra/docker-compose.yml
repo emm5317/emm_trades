@@ -1,0 +1,15 @@
+# Local dev services. Redis is intentionally absent until Phase 4 (see docs/adr/0004).
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: emm
+      POSTGRES_PASSWORD: emm
+      POSTGRES_DB: emm_trades
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:

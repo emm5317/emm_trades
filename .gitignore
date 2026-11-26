@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+node_modules/
+.next/
+# Market data catalog: downloaded once, never committed
+data/catalog/
+*.parquet
+.env
+.env.*

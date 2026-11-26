@@ -1,0 +1,26 @@
+id: equity-001-round-trip
+description: >
+  Buy 100 SPY at market, sell 100 later at market. Cash account, zero fees.
+  Market orders fill at the first quote after the command (Spike A finding).
+account: { type: cash, starting_cash: "100000.00", fees: zero }
+instruments:
+  - { id: SPY.XNAS, kind: equity, price_increment: "0.01" }
+quotes:
+  - { t: 0,   id: SPY.XNAS, bid: "450.00", ask: "450.01" }
+  - { t: 60,  id: SPY.XNAS, bid: "450.50", ask: "450.51" }
+  - { t: 120, id: SPY.XNAS, bid: "451.00", ask: "451.01" }
+  - { t: 180, id: SPY.XNAS, bid: "451.25", ask: "451.26" }
+commands:
+  - { t: 30,  action: market, id: SPY.XNAS, side: buy,  qty: 100 }
+  - { t: 150, action: market, id: SPY.XNAS, side: sell, qty: 100 }
+expect:
+  fills:
+    - { t: 60,  side: buy,  qty: 100, price: "450.51" }   # first quote after t=30, at the ask
+    - { t: 180, side: sell, qty: 100, price: "451.25" }   # first quote after t=150, at the bid
+  ledger:
+    - { t: 60,  type: fill, cash_change: "-45051.00" }    # 100 x 450.51
+    - { t: 180, type: fill, cash_change: "45125.00" }     # 100 x 451.25
+  positions:
+    - { id: SPY.XNAS, qty: 0 }
+  cash: "100074.00"            # 100000.00 - 45051.00 + 45125.00
+  realized_pnl: "74.00"        # (451.25 - 450.51) x 100
