@@ -1,7 +1,7 @@
 # Trading Simulator — Build Plan
 
-*Living document. Original draft 2026-11-25; revised 2026-11-26 after the first planning session
-and Spike A. Decisions are recorded in [`docs/adr/`](adr/).*
+*Living document. Original draft 2026-11-25; revised 2026-11-26 after the first planning session,
+Spike A and Spike B. Decisions are recorded in [`docs/adr/`](adr/).*
 
 ## Summary
 
@@ -19,6 +19,10 @@ first because it is cheap, deterministic and testable; live paper trading follow
 | Fork | Fork in week 1, CI-built wheels | Use the PyPI wheel; fork only when a spike confirms a core patch | [ADR 0002](adr/0002-defer-fork-until-a-patch-is-needed.md) |
 | Interactive replay | Risk #1, Spike A | **Answered:** sliced `run(streaming=True)` works, results don't depend on slice size, ~800k quotes/s | [ADR 0003](adr/0003-interactive-replay.md) |
 | Replay-hooks fork patch | "Likely" | **Dropped**: not needed | Spike A |
+| Options at expiry | Risk #2, Spike B | **Answered:** the engine delivers shares at the strike (equity) and settles index options in cash | [ADR 0005](adr/0005-option-lifecycle.md) |
+| Option metadata + physical-delivery patches | "Likely" | **Dropped**: built in | Spike B |
+| Early exercise / assignment | Simulation module | Needs a small engine API (partial exercise); propose upstream first, Phase 2 | ADR 0005 |
+| Venues | Databento venues as-is | All instruments on **one** simulated venue per account | ADR 0005 |
 | Redis | Phase 1 | Proposed: defer to Phase 4 | [ADR 0004](adr/0004-defer-redis-until-live-paper.md) (proposed) |
 | App repo | `tradesim/` | `emm_trades` (this repo) | — |
 | Spike data | Databento from day 1 | Synthetic data until the Databento account exists | No account yet |
@@ -28,7 +32,7 @@ first because it is cheap, deterministic and testable; live paper trading follow
 | Decision | Choice | Why |
 |----------|--------|-----|
 | Engine | NautilusTrader `2.0.0rc9` (Rust core, PyO3 Python API) | Matching engine, fill/fee models, cash and margin accounts, option settlement and Greeks already exist |
-| Fork model | None yet; thin fork on a release tag once a patch is confirmed | Every need so far fits extension points |
+| Fork model | None yet; thin fork on a release tag once a patch is confirmed | Phase 1 needs none; the only candidate (partial early exercise) is Phase 2 and goes upstream first |
 | Where our code lives | Separate packages (`sim/`, `api/`, `web/`) that depend on Nautilus | Easy upgrades; keeps our code out of the LGPL tree. This repo is MIT |
 | License posture | LGPL-3.0 for Nautilus; fine for personal use | If ever distributed, changes to Nautilus files stay LGPL with source. Some crates list AGPL-3.0-only: audit before any commercial release |
 | Market data | Databento: OPRA plus a US equities dataset; historical pay-as-you-go first | One API for history and live; native Nautilus adapter |
@@ -49,8 +53,8 @@ real option lifecycles, and margin that blocks trades a broker would block.
 | Price chart with your fills marked | MVP | Candles built from replayed data |
 | Option chain with bid/ask, IV and Greeks | v1 | Nautilus exposes `black_scholes_greeks`, `imply_vol`, `imply_vol_and_greeks`; our fallback for stale quotes |
 | Single-leg options: buy/sell to open and close | v1 | 100x multiplier, per-contract fees (`PerContractFeeModel` exists) |
-| Expiration: auto-exercise ITM, worthless OTM | v1 | Engine settles at expiry; US equity rules on top (Spike B) |
-| Early assignment of short options | v1 | `SimulationModule`; mainly short calls before ex-dividend |
+| Expiration: auto-exercise ITM, worthless OTM | v1 | **Built in** (Spike B), plus our expiry desk for positions the account can't settle |
+| Early assignment of short options | v1 | Needs the partial-exercise engine API (ADR 0005); rule logic is ours |
 | Multi-leg orders: verticals, straddles, strangles, iron condors | v1 | Net debit/credit; `OptionSpread` instrument exists |
 | Margin account: buying power, approval levels, Reg T-style rules | v1 | Covered calls, CSPs, defined-risk spreads first (Spike C) |
 | Dividends and stock splits | v1 | Dated corporate-action events |
@@ -73,8 +77,9 @@ real option lifecycles, and margin that blocks trades a broker would block.
    ▼
  Session worker (one process per active session)
    ├─ ReplayController  — wall-clock pacing, slices, command stamping   [ours]
-   ├─ ManualTrader      — Strategy that submits UI commands as orders    [ours]
-   ├─ Fee / fill models, SimulationModules (options lifecycle, divs)    [ours]
+   ├─ ManualTrader      — Strategy; UI commands → orders; pre-trade checks [ours]
+   ├─ Expiry desk       — closes ITM longs the account can't settle      [ours]
+   ├─ Fee / fill models, SimulationModules (dividends)                  [ours]
    └─ BacktestEngine (replay)  |  sandbox exec + Databento live (Phase 4) [Nautilus]
           ▲
           └── Parquet data catalog (local SSD) ◄── Databento downloads (cost-capped)
@@ -93,20 +98,22 @@ Databento.
 | Live paper trading | Sandbox execution client + Databento live data client | Both adapters ship in 2.0.0rc9; Phase 4 |
 | Realistic fills | Fill models (`DefaultFillModel`, `OneTickSlippageFillModel`, `SizeAwareFillModel`, …) or Python `FillModel` subclass | Available |
 | Commissions and fees | `FeeModel` subclass; `PerContractFeeModel`, `CappedOptionFeeModel` exist. **2.x requires an explicit fee model per venue** | Available |
-| Cash-account protections | Built in: naked shorts rejected, overspend denied | **Observed** (Spike A) |
-| Option expiry | Built-in option settlement (present in the binary); exact behaviour for US equity options unverified | Spike B |
-| Early assignment, dividends, splits | Python `SimulationModule` subclass (`process(ts_now, ctx)` sees instruments, books, positions) | Spike B |
-| Margin | `MarginModel` subclass — **per instrument only**, no portfolio view | Spike C |
+| Cash-account protections | Built in: naked short stock rejected, overspend denied. **Naked short options are not rejected** | **Observed** (Spikes A, B) |
+| Option expiry | Expiry timer after same-timestamp data: equity → shares at strike; index → cash at intrinsic; OTM → 0 | **Proven** (Spike B) |
+| Dividends | Python `SimulationModule` returning `list[Money]` | **Proven** (Spike B) |
+| Early exercise / assignment | `InstrumentClose` works only all-or-nothing and then closes the series; partial needs an engine API | Phase 2 (ADR 0005) |
+| Splits | No extension point changes position quantities | Open (Phase 2) |
+| Margin | `MarginModel` subclass — **per instrument only**, no portfolio view; margin accounts don't debit stock purchases; equity margin 0 by default | Spike C |
 
 ### Candidate core patches (each needs a spike and an ADR first)
 
-- **US equity option metadata.** `OptionContract` in 2.0.0rc9 has no exercise-style or
-  settlement-type field. Possible without a fork: carry it in the instrument's `info` dict
-  and act on it in a `SimulationModule`.
-- **Physical delivery.** Exercise and assignment deliver 100 shares per contract, not cash.
+- **Partial early exercise / assignment** (Phase 2). An engine API such as
+  `exercise_option(position_id, quantity)` that reuses the existing physical-settlement plan.
+  Propose upstream first (ADR 0005).
 - **Strategy-based margin.** `MarginModel` can't see other positions. Possible without a
   fork: a pre-trade check in `ManualTrader` plus our own account rules. Possible with a
-  fork: portfolio-aware margin.
+  fork: portfolio-aware margin. Spike C decides.
+- ~~US equity option metadata~~, ~~physical delivery~~: dropped, built in (ADR 0005).
 - ~~Replay hooks~~: dropped, slicing is fine-grained enough (ADR 0003).
 
 ### Fork mechanics (when triggered)
@@ -147,9 +154,13 @@ and the download tooling is written so it runs as soon as an API key is added.
 | EQUS.SUMMARY | ohlcv-1d | Official closes for EOD marks and expiry checks |
 | Corporate actions | dividends, splits | Dividend credits, split adjustments, early-assignment checks |
 
-**Fidelity tiers.** cbbo-1m (minute NBBO) is cheap and fine for the first options release, but
-an order can wait up to 60 s of simulated time for its fill quote (ADR 0003). cmbp-1 (tick
-NBBO, from 2023-03-28) is the upgrade for short-dated trading.
+**Fidelity tiers.** cbbo-1m (minute NBBO) is cheap and fine for the first options release.
+An option order fills at the displayed minute quote, which may be up to a minute old
+(ADR 0003). cmbp-1 (tick NBBO, from 2023-03-28) is the upgrade for short-dated trading.
+
+**Ingest rules (ADR 0005).** Remap every instrument to one simulated venue. On expiry days,
+add the official close (EQUS.SUMMARY) as an underlying trade print at 16:00:00 ET, because
+settlement reads the last trade and never settles on quotes alone.
 
 **Cost controls.** Run Databento's cost estimate before every download and refuse jobs above a
 configured cap. Start with ~10 liquid underlyings and a few days. Filter options to expiries
@@ -182,12 +193,13 @@ ledger cash changes = engine account balance.
 
 | Event | Rule | Where it lives |
 |-------|------|----------------|
-| Expiry, ITM by ≥ $0.01 | Auto-exercise; long side receives/delivers 100 shares per contract at strike | Engine settlement + physical delivery (Spike B decides module vs patch) |
+| Expiry, ITM by ≥ $0.01 | Auto-exercise; long side receives/delivers 100 shares per contract at strike | **Engine settlement (built in)**, decided on the official-close print |
+| Expiry, ITM but unsettleable | Broker sells before the close | **Expiry desk** at expiry − 2 min (cash short for calls; no shares for puts in a cash account) |
 | Expiry, OTM | Expires worthless; removed from positions | Engine settlement |
-| Holder early exercise | User command; delivers shares at strike | `ManualTrader` command + `SimulationModule` |
-| Early assignment, short call | Assign when remaining time value < next dividend, day before ex-date | `SimulationModule`; configurable |
-| Deep ITM short put | Optional assignment when time value ≈ 0 | `SimulationModule`; off by default |
-| Cash-settled index options (SPX, NDX) | European; cash at official settlement value | Engine settlement; AM-settled series need their own price |
+| Holder early exercise | User command; delivers shares at strike | Partial-exercise engine API (Phase 2, ADR 0005) |
+| Early assignment, short call | Assign when remaining time value < next dividend, day before ex-date | Our rule module + partial-exercise API; configurable |
+| Deep ITM short put | Optional assignment when time value ≈ 0 | Same; off by default |
+| Cash-settled index options (SPX, NDX) | European; cash at official settlement value | **Engine settlement (built in)**; AM-settled series need their own price |
 | "Do not exercise" | Opt out before cutoff | Later (pin risk) |
 
 ### Account rules (v1, simplified)
@@ -212,7 +224,7 @@ No phase starts until the previous phase's gate passes. Durations are part-time 
 |-------|-------|-------------------------|----------|
 | **0. Foundation** | Spikes A–C, skeleton, first golden scenario, data tooling | Spike ADRs written; `equity-001` passes | 2 weeks |
 | **1. Replay MVP (stocks)** | Accounts, replay controls, stock orders (mkt/lmt/stp/stp-lmt, DAY/GTC), positions, P&L, blotter, chart with fills; Postgres mirror; command-log rebuild | ~10 equity scenarios; property tests on ledger invariants; determinism hash | 4–6 weeks |
-| **2. Options** | Chain with IV/Greeks, single-leg options, expiry (exercise/worthless, physical delivery), early exercise, early assignment, dividends and splits | ~10 option-lifecycle scenarios (assignment, delivery, split-adjusted deliverable) | 4–6 weeks |
+| **2. Options** | Chain with IV/Greeks, single-leg options, expiry (built in) + expiry desk, early exercise/assignment (engine API), dividends; splits decision | ~10 option-lifecycle scenarios (assignment, delivery, split-adjusted deliverable) | 4–6 weeks |
 | **3. Margin and spreads** | Margin account, approval levels, Reg T-style requirements, multi-leg combo orders, margin calls, analytics | ~10 margin/spread scenarios (vertical expiring with one leg ITM, margin call liquidation) | 3–5 weeks |
 | **4. Live paper** | Sandbox execution against Databento live; Redis; session persistence | Same scenarios still pass; cross-check vs Alpaca paper | 2–3 weeks |
 
@@ -259,7 +271,9 @@ green. Work trunk-based with short-lived branches and PRs.
 | Risk | Impact | Mitigation | Status |
 |------|--------|------------|--------|
 | Replay stepping too coarse | Laggy UI, late orders | Spike A | **Retired**: slices down to 100 ms cost ~6 µs each |
-| US equity option gaps (American exercise, physical delivery) | Wrong P&L at expiry | Spike B; module or fork patch | Open; `OptionContract` lacks the fields |
+| US equity option gaps (American exercise, physical delivery) | Wrong P&L at expiry | Spike B | **Retired** for expiry: built in. Partial early exercise needs an engine API (Phase 2) |
+| Unsettleable expiry crashes the run | Session dies mid-settlement | Expiry desk (ADR 0005) | Mitigated (Spike B) |
+| Stock splits can't be applied | Wrong positions across a split | v1: refuse replay windows spanning a split in a traded symbol | Open |
 | Strategy-based margin not expressible | Can't block trades a broker blocks | Spike C; pre-trade check or patch | Open; `MarginModel` is per instrument |
 | Upstream churn while 2.0 is an RC | Painful bumps | Exact pin; bump gate; spike regression tests | Mitigated |
 | Real data density much higher than synthetic | Slower replay | Re-measure on Databento data; chain filtering | Open |
@@ -287,13 +301,15 @@ green. Work trunk-based with short-lived branches and PRs.
 - [ ] `emm_sim.data`: cost-checked download of one day of SPY (EQUS.MINI mbp-1) and filtered SPY
       options (OPRA.PILLAR definition + cbbo-1m) into a Parquet catalog
 - [ ] Re-run Spike A throughput on the real SPY day
-- [ ] **Spike B, options at expiry**: long call, short put and covered call through expiry
-      (synthetic chain first); check exercise style, settlement, share delivery; decide module vs patch
+- [x] **Spike B, options at expiry**: 18 scenarios on a synthetic chain; settlement built in,
+      expiry desk and dividend module prototyped (ADR 0005)
 
 ### Week 2: decisions and thin slice
 
-- [ ] **Spike C, margin**: Reg T requirements as pre-trade check vs `MarginModel` vs fork patch
-- [ ] ADRs for Spikes B and C; lock the fork patch list (possibly empty)
+- [ ] **Spike C, margin**: Reg T requirements as pre-trade check vs `MarginModel` vs fork patch.
+      Inputs from Spike B: naked calls pass the cash account; margin accounts don't debit
+      stock; equity margin defaults to 0
+- [ ] ADR for Spike C; lock the fork patch list (currently: partial early exercise, Phase 2)
 - [ ] Golden scenario runner; `equity-001-round-trip` passes
 - [ ] Promote `ReplayController` and `ManualTrader` from the spike into `emm_sim`
 - [ ] Thin slice: FastAPI + one session worker + a Next.js page streaming replayed SPY quotes over a WebSocket

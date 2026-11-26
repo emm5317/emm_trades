@@ -22,6 +22,10 @@ expect:
   ...
 ```
 
+Fill timing (ADR 0003): an order issued at `t` is processed with the first event of the
+first timestamp strictly after `t`, against its instrument's book at that moment. When
+several instruments share a timestamp, list them in the order they should be processed.
+
 Rules:
 - Money values are strings, never floats.
 - Every expected number has a one-line comment showing the arithmetic.

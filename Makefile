@@ -1,4 +1,4 @@
-.PHONY: sync lint fmt test spike-a services api
+.PHONY: sync lint fmt test spike-a spike-b services api
 
 sync:
 	uv sync
@@ -16,6 +16,9 @@ test:
 
 spike-a:
 	uv run python spikes/a_replay/spike_a.py
+
+spike-b:
+	uv run python spikes/b_options/spike_b.py
 
 services:
 	docker compose -f infra/docker-compose.yml up -d

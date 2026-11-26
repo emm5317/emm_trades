@@ -21,12 +21,15 @@ wheel to host. So far, every confirmed need fits the published extension points:
 
 ## Candidate patches to watch (from Spikes B and C)
 
-- `OptionContract` in 2.0.0rc9 has **no exercise-style or settlement-type field**. American
-  exercise and physical delivery may be possible as a `SimulationModule` plus our own
-  instrument metadata (`info` dict). Spike B decides.
+- ~~US option metadata, physical delivery~~: **not needed**. The engine already delivers
+  shares at expiry (ADR 0005).
+- **Partial early exercise / assignment** (Phase 2): no extension point can move shares
+  outside expiry. Propose upstream first (ADR 0005).
 - `MarginModel` is called **per instrument** (instrument, qty, price, leverage) with no view of
   the portfolio, so it cannot express spread, covered-call or cash-secured-put requirements.
   Spike C decides between a pre-trade check in our own code and a fork patch.
+
+*Updated 2026-11-26 after Spike B.*
 
 ## Consequences
 

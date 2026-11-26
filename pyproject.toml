@@ -35,7 +35,7 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["sim/tests", "api/tests", "spikes"]
-pythonpath = ["spikes/a_replay"]
+pythonpath = ["spikes/a_replay", "spikes/b_options"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["emm_sim", "emm_api"]
